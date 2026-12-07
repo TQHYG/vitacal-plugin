@@ -18,6 +18,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wl,-q -Wall -Wextra -O2 -nostdlib -fno-buil
 
 add_executable(${PROJECT_NAME}
   src/main.c
+  src/config.c
   src/url_rewrite.c
   src/log.c
 )

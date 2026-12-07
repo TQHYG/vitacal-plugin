@@ -5,6 +5,7 @@ static const char *const k_google_hosts[] = {
     "accounts.google.com",
     "www.googleapis.com",
     "oauth2.googleapis.com",
+    "openidconnect.googleapis.com",
     "googleapis.com",
 };
 
@@ -65,12 +66,13 @@ int psvcal_rewrite_host(const char *host, char *out, size_t out_size) {
     return 0;
   }
 
-  size_t target_len = cstr_len(PSVCAL_TARGET_HOST);
-  if (target_len + 1 > out_size) {
+  const char *target_host = psvcal_get_target_host();
+  size_t target_len = cstr_len(target_host);
+  if (target_len == 0 || target_len + 1 > out_size) {
     return 0;
   }
 
-  mem_copy(out, PSVCAL_TARGET_HOST, target_len);
+  mem_copy(out, target_host, target_len);
   out[target_len] = '\0';
   return 1;
 }
@@ -128,7 +130,12 @@ int psvcal_rewrite_url(const char *input, size_t input_len,
     return 0;
   }
 
-  size_t target_len = cstr_len(PSVCAL_TARGET_HOST);
+  const char *target_host = psvcal_get_target_host();
+  size_t target_len = cstr_len(target_host);
+  if (target_len == 0) {
+    return 0;
+  }
+
   size_t suffix_len = len - host_end;
   size_t total_len = host_start + target_len + suffix_len;
 
@@ -137,7 +144,7 @@ int psvcal_rewrite_url(const char *input, size_t input_len,
   }
 
   mem_copy(out, input, host_start);
-  mem_copy(out + host_start, PSVCAL_TARGET_HOST, target_len);
+  mem_copy(out + host_start, target_host, target_len);
   mem_copy(out + host_start + target_len, input + host_end, suffix_len);
   out[total_len] = '\0';
 

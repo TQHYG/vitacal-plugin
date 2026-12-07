@@ -1,8 +1,8 @@
-# psvcal-plugin
+# vitacal-plugin
 
 Minimal taiHEN user-mode plugin (`psvcal.suprx`) for PS Vita (3.65 Enso).
 
-Redirects Google OAuth and Google Calendar API hosts inside the PS Vita native Calendar application to `psvcal.tqhyg.net`, leaving all CalDAV / ICS bridging and account management to the server side.
+Redirects Google OAuth and Google Calendar API hosts inside the PS Vita native Calendar application to a configurable bridge server domain (default: `vitacal.tqhyg.net`), leaving all CalDAV / ICS bridging and account management to the server side.
 
 ## Requirements
 
@@ -20,6 +20,20 @@ ur0:tai/psvcal.suprx
 ```
 
 3. Reboot the PS Vita.
+
+## Custom Domain Configuration
+
+On startup, the plugin reads the target bridge domain from:
+
+```text
+ur0:data/vitacal.txt
+```
+
+- If `ur0:data/vitacal.txt` does not exist, it is automatically created with the default domain:
+  ```text
+  vitacal.tqhyg.net
+  ```
+- To point the plugin to your own self-hosted server, edit `ur0:data/vitacal.txt` and put your domain on the first non-comment line (e.g. `calendar.example.com`). Blank lines and `#` comments are ignored; accidental `https://` prefixes or trailing `/` slashes are stripped automatically.
 
 ## Building
 

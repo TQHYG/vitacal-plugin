@@ -198,7 +198,9 @@ int module_start(SceSize argc, const void *args) {
   }
 
   psvcal_log_init();
-  psvcal_log("=== psvcal.suprx loaded (target=%s) ===\n", PSVCAL_TARGET_HOST);
+  psvcal_config_init();
+  psvcal_log("=== psvcal.suprx loaded (target=%s, cfg=%s) ===\n",
+             psvcal_get_target_host(), PSVCAL_CFG_PATH);
 
   install_import_hook(HOOK_APPUTIL_WEB_BROWSER, "sceAppUtilLaunchWebBrowser",
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER,
