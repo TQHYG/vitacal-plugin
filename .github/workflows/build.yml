@@ -2,10 +2,10 @@ name: Build psvcal.suprx
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, vitals-redirect ]
     tags: [ 'v*' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, vitals-redirect ]
   workflow_dispatch:
 
 jobs:

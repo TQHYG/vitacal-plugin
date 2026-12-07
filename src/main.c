@@ -1,8 +1,6 @@
-#include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/modulemgr.h>
-#include <psp2/net/http.h>
 #include <stdint.h>
 #include <taihen.h>
 
@@ -19,19 +17,12 @@ void *memcpy(void *dst, const void *src, size_t size) {
   return sceClibMemcpy(dst, src, size);
 }
 
-/* Verified FW 3.65 SceCalendar (NPXS10091) / SceCalendarBg (NPXS10092) NIDs */
+/* Strong-imported (flags=0x0) browser launchers in FW 3.65 SceCalendar (NPXS10091) */
 #define NID_LIB_SCE_APPUTIL_WEBBROWSER_CB       0xED5B824D
 #define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER_CB   0x3ED8F841
 
 #define NID_LIB_SCE_APPUTIL                     0x48E01D74
 #define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER      0xF19D0423
-
-#define NID_LIB_SCE_APPMGR_USER                 0xA6605D6F
-#define NID_SCE_APPMGR_LAUNCH_APP_BY_URI        0x003C634F
-
-#define NID_LIB_SCE_HTTP                        0xE8F15CDE
-#define NID_SCE_HTTP_CREATE_CONNECTION          0xAEB3307E
-#define NID_SCE_HTTP_CREATE_REQUEST_WITH_URL    0xBD5DA1D0
 
 /* Parameter struct for SceAppUtilWebBrowserCBLimited_3ED8F841 (0x18 bytes). */
 typedef struct SceAppUtilWebBrowserCBLimitedParam {
@@ -46,28 +37,18 @@ typedef struct SceAppUtilWebBrowserCBLimitedParam {
 enum {
   HOOK_APPUTIL_WEB_BROWSER_CB = 0,
   HOOK_APPUTIL_WEB_BROWSER,
-  HOOK_APPMGR_LAUNCH_URI,
-  HOOK_HTTP_CREATE_CONN,
-  HOOK_HTTP_CREATE_REQ_URL,
   HOOK_COUNT
 };
 
 static SceUID g_hooks[HOOK_COUNT];
 static tai_hook_ref_t g_refs[HOOK_COUNT];
 
-/* Static BSS pools keep stack usage tiny (< 128 bytes) on system app threads. */
+/* Static BSS pool keeps stack usage tiny (< 128 bytes) on system app threads. */
 static char g_url_pool[4][PSVCAL_URL_BUF_SIZE];
 static unsigned int g_url_pool_idx = 0;
 
-static char g_host_pool[4][PSVCAL_HOST_BUF_SIZE];
-static unsigned int g_host_pool_idx = 0;
-
 static char *alloc_url_buf(void) {
   return g_url_pool[__sync_fetch_and_add(&g_url_pool_idx, 1) & 3u];
-}
-
-static char *alloc_host_buf(void) {
-  return g_host_pool[__sync_fetch_and_add(&g_host_pool_idx, 1) & 3u];
 }
 
 static int str_equals(const char *a, const char *b) {
@@ -105,7 +86,7 @@ static void install_import_hook(int slot, const char *name,
 }
 
 /* -------------------------------------------------------------------------- */
-/* Browser / URI launch hooks                                                 */
+/* Browser launch hooks (SceHttp redirection delegated to vitals redirects.txt) */
 /* -------------------------------------------------------------------------- */
 
 static int sceAppUtilLaunchWebBrowserCB_patched(
@@ -165,64 +146,6 @@ static int sceAppUtilLaunchWebBrowser_patched(SceAppUtilWebBrowserParam *param) 
   return TAI_CONTINUE(int, g_refs[HOOK_APPUTIL_WEB_BROWSER], param);
 }
 
-static int sceAppMgrLaunchAppByUri_patched(int flags, const char *uri) {
-  if (uri) {
-    char *rewritten = alloc_url_buf();
-    psvcal_log("[LaunchUri] flags=0x%x orig=%s\n", flags, uri);
-
-    if (psvcal_rewrite_url(uri, 0, rewritten, PSVCAL_URL_BUF_SIZE, NULL)) {
-      psvcal_log("[LaunchUri] -> %s\n", rewritten);
-      return TAI_CONTINUE(int, g_refs[HOOK_APPMGR_LAUNCH_URI], flags, rewritten);
-    }
-  }
-
-  return TAI_CONTINUE(int, g_refs[HOOK_APPMGR_LAUNCH_URI], flags, uri);
-}
-
-/* -------------------------------------------------------------------------- */
-/* SceHttp import hooks (compatible with both vitals-http and iTLS-Enso)      */
-/* -------------------------------------------------------------------------- */
-
-static int sceHttpCreateConnection_patched(int tmplId,
-                                           const char *serverName,
-                                           const char *scheme,
-                                           unsigned short port,
-                                           int enableKeepalive) {
-  if (serverName) {
-    char *rewritten = alloc_host_buf();
-    psvcal_log("[HttpConn] scheme=%s host=%s port=%u\n",
-               scheme ? scheme : "(null)", serverName, (unsigned int)port);
-
-    if (psvcal_rewrite_host(serverName, rewritten, PSVCAL_HOST_BUF_SIZE)) {
-      psvcal_log("[HttpConn] -> %s\n", rewritten);
-      return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_CONN],
-                          tmplId, rewritten, scheme, port, enableKeepalive);
-    }
-  }
-
-  return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_CONN],
-                      tmplId, serverName, scheme, port, enableKeepalive);
-}
-
-static int sceHttpCreateRequestWithURL_patched(int connId,
-                                               int method,
-                                               const char *url,
-                                               unsigned long long int contentLength) {
-  if (url) {
-    char *rewritten = alloc_url_buf();
-    psvcal_log("[HttpReqURL] method=%d orig=%s\n", method, url);
-
-    if (psvcal_rewrite_url(url, 0, rewritten, PSVCAL_URL_BUF_SIZE, NULL)) {
-      psvcal_log("[HttpReqURL] -> %s\n", rewritten);
-      return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_REQ_URL],
-                          connId, method, rewritten, contentLength);
-    }
-  }
-
-  return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_REQ_URL],
-                      connId, method, url, contentLength);
-}
-
 /* -------------------------------------------------------------------------- */
 /* Module lifecycle                                                           */
 /* -------------------------------------------------------------------------- */
@@ -251,11 +174,10 @@ int module_start(SceSize argc, const void *args) {
 
   psvcal_log_init();
   psvcal_config_init();
-  psvcal_log("=== psvcal.suprx loaded in %s (nid=0x%08X target=%s cfg=%s) ===\n",
-             info.name, (unsigned int)info.module_nid,
-             psvcal_get_target_host(), PSVCAL_CFG_PATH);
+  psvcal_log("=== psvcal.suprx (vitals-redirect) loaded in %s (nid=0x%08X target=%s) ===\n",
+             info.name, (unsigned int)info.module_nid, psvcal_get_target_host());
 
-  /* Install only the 5 verified SceCalendar import hooks once (no SceSysmodule hooks). */
+  /* Only hook strong-imported browser launchers; SceHttp is handled by vitals redirects.txt. */
   install_import_hook(HOOK_APPUTIL_WEB_BROWSER_CB, "sceAppUtilLaunchWebBrowserCB",
                       NID_LIB_SCE_APPUTIL_WEBBROWSER_CB,
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER_CB,
@@ -265,21 +187,6 @@ int module_start(SceSize argc, const void *args) {
                       NID_LIB_SCE_APPUTIL,
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER,
                       sceAppUtilLaunchWebBrowser_patched);
-
-  install_import_hook(HOOK_APPMGR_LAUNCH_URI, "sceAppMgrLaunchAppByUri",
-                      NID_LIB_SCE_APPMGR_USER,
-                      NID_SCE_APPMGR_LAUNCH_APP_BY_URI,
-                      sceAppMgrLaunchAppByUri_patched);
-
-  install_import_hook(HOOK_HTTP_CREATE_CONN, "sceHttpCreateConnection",
-                      NID_LIB_SCE_HTTP,
-                      NID_SCE_HTTP_CREATE_CONNECTION,
-                      sceHttpCreateConnection_patched);
-
-  install_import_hook(HOOK_HTTP_CREATE_REQ_URL, "sceHttpCreateRequestWithURL",
-                      NID_LIB_SCE_HTTP,
-                      NID_SCE_HTTP_CREATE_REQUEST_WITH_URL,
-                      sceHttpCreateRequestWithURL_patched);
 
   return SCE_KERNEL_START_SUCCESS;
 }

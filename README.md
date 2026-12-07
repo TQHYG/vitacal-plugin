@@ -1,27 +1,37 @@
-# vitacal-plugin
+# vitacal-plugin (`vitals-redirect` branch)
 
-Minimal taiHEN user-mode plugin (`psvcal.suprx`) for PS Vita (3.65 Enso).
+Ultra-minimal taiHEN user-mode plugin (`psvcal.suprx`) for PS Vita (3.65 Enso) designed to pair with [`vitals`](https://github.com/nyirsh/vitals).
 
-Redirects Google OAuth and Google Calendar API hosts inside the PS Vita native Calendar application to a configurable bridge server domain (default: `vitacal.tqhyg.net`), leaving all CalDAV / ICS bridging and account management to the server side.
+- This branch hooks **only** the 2 strong-imported browser launch APIs (`SceAppUtilWebBrowserCBLimited_3ED8F841` and `sceAppUtilLaunchWebBrowser`) so OAuth browser sign-in opens your bridge server (`ur0:data/vitacal.txt`, default `vitacal.tqhyg.net`).
+- All background `SceHttp` requests (OAuth token exchange, UserInfo, Google Calendar / CalDAV API) are delegated to `vitals`'s native host redirection (`ux0:data/vitals/redirects.txt`).
 
 ## Requirements
 
 - PS Vita on 3.65 Enso (taiHEN)
-- [`iTLS-Enso`](https://github.com/SKGleba/iTLS-Enso) installed (provides TLS 1.2 and modern Let's Encrypt root certificates; this plugin does **not** modify `CA_LIST.cer` or bypass SSL verification)
+- [`vitals`](https://github.com/nyirsh/vitals) installed (provides modern TLS 1.2/1.3, certificate store, and `SceHttp` host redirects)
 
 ## Installation
 
 1. Copy `psvcal.suprx` to `ur0:tai/psvcal.suprx`.
-2. Add it **only** under the Calendar application TitleID sections in `ur0:tai/config.txt` (do **not** place it under `*ALL` or `*main`):
+2. Add it **only** under the Calendar application TitleID section in `ur0:tai/config.txt` (do **not** place it under `*ALL` or `*main`):
 
 ```ini
 *NPXS10091
 ur0:tai/psvcal.suprx
-*NPXS10092
-ur0:tai/psvcal.suprx
 ```
 
-3. Reboot the PS Vita.
+3. Add the following lines to `ux0:data/vitals/redirects.txt` (replace `vitacal.tqhyg.net` if self-hosting):
+
+```text
+accounts.google.com            vitacal.tqhyg.net
+www.googleapis.com             vitacal.tqhyg.net
+oauth2.googleapis.com          vitacal.tqhyg.net
+openidconnect.googleapis.com   vitacal.tqhyg.net
+apidata.googleusercontent.com  vitacal.tqhyg.net
+googleapis.com                 vitacal.tqhyg.net
+```
+
+4. Reboot the PS Vita.
 
 ## Custom Domain Configuration
 
