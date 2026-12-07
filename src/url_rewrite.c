@@ -6,6 +6,7 @@ static const char *const k_google_hosts[] = {
     "www.googleapis.com",
     "oauth2.googleapis.com",
     "openidconnect.googleapis.com",
+    "apidata.googleusercontent.com",
     "googleapis.com",
 };
 

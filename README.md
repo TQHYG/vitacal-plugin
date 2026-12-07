@@ -12,10 +12,12 @@ Redirects Google OAuth and Google Calendar API hosts inside the PS Vita native C
 ## Installation
 
 1. Copy `psvcal.suprx` to `ur0:tai/psvcal.suprx`.
-2. Add it **only** under the Calendar application TitleID section in `ur0:tai/config.txt` (do **not** place it under `*ALL`):
+2. Add it **only** under the Calendar application TitleID sections in `ur0:tai/config.txt` (do **not** place it under `*ALL` or `*main`):
 
 ```ini
 *NPXS10091
+ur0:tai/psvcal.suprx
+*NPXS10092
 ur0:tai/psvcal.suprx
 ```
 
@@ -46,7 +48,7 @@ cmake --build build --parallel
 
 Output binary: `build/psvcal.suprx`.
 
-To disable debug logging (`ux0:data/psvcal/plugin.log`):
+To disable debug logging (`ur0:data/vitacal.log`):
 
 ```bash
 cmake -S . -B build -DPSVCAL_ENABLE_LOG=OFF

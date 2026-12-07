@@ -5,6 +5,8 @@
 #include <psp2/io/stat.h>
 
 static char g_target_host[PSVCAL_HOST_BUF_SIZE] = PSVCAL_DEFAULT_TARGET_HOST;
+static char g_cfg_read_buf[512];
+static char g_cfg_parsed_buf[PSVCAL_HOST_BUF_SIZE];
 
 static size_t cfg_cstr_len(const char *s) {
   size_t n = 0;
@@ -165,15 +167,15 @@ void psvcal_config_init(void) {
     return;
   }
 
-  char buf[512];
-  int bytes = sceIoRead(fd, buf, sizeof(buf) - 1);
+  int bytes = sceIoRead(fd, g_cfg_read_buf, sizeof(g_cfg_read_buf) - 1);
   sceIoClose(fd);
 
   if (bytes > 0) {
-    char parsed[PSVCAL_HOST_BUF_SIZE];
-    if (psvcal_parse_host_config(buf, (size_t)bytes, parsed, sizeof(parsed))) {
-      size_t plen = cfg_cstr_len(parsed);
-      cfg_mem_copy(g_target_host, parsed, plen + 1);
+    g_cfg_read_buf[bytes] = '\0';
+    if (psvcal_parse_host_config(g_cfg_read_buf, (size_t)bytes,
+                                 g_cfg_parsed_buf, sizeof(g_cfg_parsed_buf))) {
+      size_t plen = cfg_cstr_len(g_cfg_parsed_buf);
+      cfg_mem_copy(g_target_host, g_cfg_parsed_buf, plen + 1);
       psvcal_log("[Config] loaded target host from %s -> %s\n",
                  PSVCAL_CFG_PATH, g_target_host);
       return;

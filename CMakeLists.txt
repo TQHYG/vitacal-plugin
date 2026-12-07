@@ -11,10 +11,9 @@ endif()
 project(psvcal C)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
-option(PSVCAL_ENABLE_LOG "Enable debug logging to ux0:data/psvcal/plugin.log" ON)
+option(PSVCAL_ENABLE_LOG "Enable debug logging to ur0:data/vitacal.log" ON)
 
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wl,-q -Wall -Wextra -O2 -nostdlib -fno-builtin")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu11 -Wl,-q -Wall -Wextra -O2 -nostdlib -fno-builtin")
 
 add_executable(${PROJECT_NAME}
   src/main.c
@@ -31,10 +30,12 @@ endif()
 
 target_link_libraries(${PROJECT_NAME}
   taihen_stub
-  SceLibKernel_stub_weak
-  SceIofilemgr_stub_weak
+  SceLibKernel_stub
+  SceIofilemgr_stub
   gcc
 )
+
+set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS "-nostdlib")
 
 vita_create_self(${PROJECT_NAME}.suprx ${PROJECT_NAME}
   CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/exports.yml

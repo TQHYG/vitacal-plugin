@@ -14,8 +14,8 @@
 #define PSVCAL_ENABLE_LOG 1
 #endif
 
-#define PSVCAL_LOG_DIR "ux0:data/psvcal"
-#define PSVCAL_LOG_PATH "ux0:data/psvcal/plugin.log"
+#define PSVCAL_LOG_DIR "ur0:data"
+#define PSVCAL_LOG_PATH "ur0:data/vitacal.log"
 
 /**
  * Loads target host from ur0:data/vitacal.txt.
