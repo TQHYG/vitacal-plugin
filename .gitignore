@@ -1,0 +1,10 @@
+build/
+*.suprx
+*.skprx
+*.velf
+*.elf
+*.o
+*.a
+*.d
+.DS_Store
+Thumbs.db

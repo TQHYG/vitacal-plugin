@@ -1,0 +1,32 @@
+name: Build psvcal.suprx
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: vitasdk/vitasdk:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -DPSVCAL_ENABLE_LOG=ON
+
+      - name: Build psvcal.suprx
+        run: cmake --build build --parallel
+
+      - name: Upload psvcal.suprx artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: psvcal-suprx
+          path: build/psvcal.suprx
+          if-no-files-found: error
