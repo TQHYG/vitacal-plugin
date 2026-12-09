@@ -26,6 +26,9 @@ void *memcpy(void *dst, const void *src, size_t size) {
 #define NID_LIB_SCE_APPUTIL                     0x48E01D74
 #define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER      0xF19D0423
 
+#define NID_LIB_SCE_PAF_MISC                    0x3D643CE8
+#define NID_SCE_PAF_HTTPFILE_OPENARG_PARSE_URL  0xDE80BFD9
+
 #define NID_LIB_SCE_SYSMODULE                   0x03FCF19D
 #define NID_SCE_SYSMODULE_LOAD_MODULE           0x79A0160A
 #define NID_SCE_SYSMODULE_UNLOAD_MODULE         0x31D87805
@@ -47,6 +50,7 @@ typedef struct SceAppUtilWebBrowserCBLimitedParam {
 enum {
   HOOK_APPUTIL_WEB_BROWSER_CB = 0,
   HOOK_APPUTIL_WEB_BROWSER,
+  HOOK_PAF_HTTPFILE_PARSE_URL,
   HOOK_SYSMOD_LOAD,
   HOOK_SYSMOD_UNLOAD,
   HOOK_HTTP_CREATE_CONN,
@@ -211,7 +215,28 @@ static int sceAppUtilLaunchWebBrowser_patched(SceAppUtilWebBrowserParam *param) 
 }
 
 /* -------------------------------------------------------------------------- */
-/* SceHttp weak-import hooks (installed ONLY after SCE_SYSMODULE_HTTP loads)  */
+/* ScePafMisc strong-import hook (paf::HttpFile::OpenArg::ParseUrl)           */
+/* Both SceCalendar and SceCalendarBg send Google OAuth/UserInfo/CalDAV       */
+/* requests via ScePaf's paf::HttpFile rather than eboot's own SceHttp stubs. */
+/* -------------------------------------------------------------------------- */
+
+static int32_t pafHttpFileOpenArgParseUrl_patched(void *self, const char *url) {
+  if (url) {
+    char *rewritten = alloc_url_buf();
+    psvcal_log("[PafParseUrl] orig=%s\n", url);
+
+    if (psvcal_rewrite_url(url, 0, rewritten, PSVCAL_URL_BUF_SIZE, NULL)) {
+      psvcal_log("[PafParseUrl] -> %s\n", rewritten);
+      return TAI_CONTINUE(int32_t, g_refs[HOOK_PAF_HTTPFILE_PARSE_URL],
+                          self, rewritten);
+    }
+  }
+
+  return TAI_CONTINUE(int32_t, g_refs[HOOK_PAF_HTTPFILE_PARSE_URL], self, url);
+}
+
+/* -------------------------------------------------------------------------- */
+/* SceHttp weak-import hooks (installed ONLY after HTTP/HTTPS sysmod loads)   */
 /* -------------------------------------------------------------------------- */
 
 static int sceHttpCreateConnection_patched(int tmplId,
@@ -363,6 +388,12 @@ int module_start(SceSize argc, const void *args) {
                       NID_LIB_SCE_APPUTIL,
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER,
                       sceAppUtilLaunchWebBrowser_patched);
+
+  /* Hook strong-imported ScePafMisc paf::HttpFile::OpenArg::ParseUrl. */
+  install_import_hook(HOOK_PAF_HTTPFILE_PARSE_URL, "pafHttpFileOpenArgParseUrl",
+                      NID_LIB_SCE_PAF_MISC,
+                      NID_SCE_PAF_HTTPFILE_OPENARG_PARSE_URL,
+                      pafHttpFileOpenArgParseUrl_patched);
 
   /* Hook SceSysmodule to attach/detach weak-imported SceHttp safely. */
   install_import_hook(HOOK_SYSMOD_LOAD, "sceSysmoduleLoadModule",
