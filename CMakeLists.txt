@@ -32,6 +32,7 @@ target_link_libraries(${PROJECT_NAME}
   taihen_stub
   SceLibKernel_stub
   SceIofilemgr_stub
+  SceSysmodule_stub
   gcc
 )
 

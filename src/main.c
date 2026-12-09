@@ -1,8 +1,8 @@
-#include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/net/http.h>
+#include <psp2/sysmodule.h>
 #include <stdint.h>
 #include <taihen.h>
 
@@ -26,8 +26,9 @@ void *memcpy(void *dst, const void *src, size_t size) {
 #define NID_LIB_SCE_APPUTIL                     0x48E01D74
 #define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER      0xF19D0423
 
-#define NID_LIB_SCE_APPMGR_USER                 0xA6605D6F
-#define NID_SCE_APPMGR_LAUNCH_APP_BY_URI        0x003C634F
+#define NID_LIB_SCE_SYSMODULE                   0x03FCF19D
+#define NID_SCE_SYSMODULE_LOAD_MODULE           0x79A0160A
+#define NID_SCE_SYSMODULE_UNLOAD_MODULE         0x31D87805
 
 #define NID_LIB_SCE_HTTP                        0xE8F15CDE
 #define NID_SCE_HTTP_CREATE_CONNECTION          0xAEB3307E
@@ -46,7 +47,8 @@ typedef struct SceAppUtilWebBrowserCBLimitedParam {
 enum {
   HOOK_APPUTIL_WEB_BROWSER_CB = 0,
   HOOK_APPUTIL_WEB_BROWSER,
-  HOOK_APPMGR_LAUNCH_URI,
+  HOOK_SYSMOD_LOAD,
+  HOOK_SYSMOD_UNLOAD,
   HOOK_HTTP_CREATE_CONN,
   HOOK_HTTP_CREATE_REQ_URL,
   HOOK_COUNT
@@ -84,9 +86,45 @@ static int str_equals(const char *a, const char *b) {
   return *a == '\0' && *b == '\0';
 }
 
+/* Split optional ":port" suffix from a rewritten host string. */
+static int split_host_port(char *host, unsigned short *out_port) {
+  if (!host || !out_port) {
+    return 0;
+  }
+  for (size_t i = 0; host[i] != '\0'; i++) {
+    if (host[i] == ':') {
+      unsigned int val = 0;
+      size_t j = i + 1;
+      if (host[j] == '\0') {
+        return 0;
+      }
+      while (host[j] != '\0') {
+        if (host[j] < '0' || host[j] > '9') {
+          return 0;
+        }
+        val = val * 10u + (unsigned int)(host[j] - '0');
+        if (val > 65535u) {
+          return 0;
+        }
+        j++;
+      }
+      if (val == 0) {
+        return 0;
+      }
+      host[i] = '\0';
+      *out_port = (unsigned short)val;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void install_import_hook(int slot, const char *name,
                                 uint32_t lib_nid, uint32_t func_nid,
                                 const void *hook_func) {
+  if (g_hooks[slot] >= 0) {
+    return;
+  }
   SceUID uid = taiHookFunctionImport(&g_refs[slot],
                                      TAI_MAIN_MODULE,
                                      lib_nid,
@@ -104,8 +142,15 @@ static void install_import_hook(int slot, const char *name,
   }
 }
 
+static void release_hook(int slot) {
+  if (g_hooks[slot] >= 0) {
+    taiHookRelease(g_hooks[slot], g_refs[slot]);
+    g_hooks[slot] = -1;
+  }
+}
+
 /* -------------------------------------------------------------------------- */
-/* Browser / URI launch hooks                                                 */
+/* Browser launch hooks (strong imports in SceCalendar)                       */
 /* -------------------------------------------------------------------------- */
 
 static int sceAppUtilLaunchWebBrowserCB_patched(
@@ -165,22 +210,8 @@ static int sceAppUtilLaunchWebBrowser_patched(SceAppUtilWebBrowserParam *param) 
   return TAI_CONTINUE(int, g_refs[HOOK_APPUTIL_WEB_BROWSER], param);
 }
 
-static int sceAppMgrLaunchAppByUri_patched(int flags, const char *uri) {
-  if (uri) {
-    char *rewritten = alloc_url_buf();
-    psvcal_log("[LaunchUri] flags=0x%x orig=%s\n", flags, uri);
-
-    if (psvcal_rewrite_url(uri, 0, rewritten, PSVCAL_URL_BUF_SIZE, NULL)) {
-      psvcal_log("[LaunchUri] -> %s\n", rewritten);
-      return TAI_CONTINUE(int, g_refs[HOOK_APPMGR_LAUNCH_URI], flags, rewritten);
-    }
-  }
-
-  return TAI_CONTINUE(int, g_refs[HOOK_APPMGR_LAUNCH_URI], flags, uri);
-}
-
 /* -------------------------------------------------------------------------- */
-/* SceHttp import hooks (compatible with both vitals-http and iTLS-Enso)      */
+/* SceHttp weak-import hooks (installed ONLY after SCE_SYSMODULE_HTTP loads)  */
 /* -------------------------------------------------------------------------- */
 
 static int sceHttpCreateConnection_patched(int tmplId,
@@ -194,9 +225,20 @@ static int sceHttpCreateConnection_patched(int tmplId,
                scheme ? scheme : "(null)", serverName, (unsigned int)port);
 
     if (psvcal_rewrite_host(serverName, rewritten, PSVCAL_HOST_BUF_SIZE)) {
-      psvcal_log("[HttpConn] -> %s\n", rewritten);
+      const char *new_scheme = "https";
+      unsigned short new_port = 443;
+
+      if (split_host_port(rewritten, &new_port)) {
+        if (scheme && scheme[0] != '\0') {
+          new_scheme = scheme;
+        }
+      }
+
+      psvcal_log("[HttpConn] -> %s://%s:%u\n",
+                 new_scheme, rewritten, (unsigned int)new_port);
       return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_CONN],
-                          tmplId, rewritten, scheme, port, enableKeepalive);
+                          tmplId, rewritten, new_scheme, new_port,
+                          enableKeepalive);
     }
   }
 
@@ -221,6 +263,51 @@ static int sceHttpCreateRequestWithURL_patched(int connId,
 
   return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_REQ_URL],
                       connId, method, url, contentLength);
+}
+
+static void install_http_hooks(void) {
+  install_import_hook(HOOK_HTTP_CREATE_CONN, "sceHttpCreateConnection",
+                      NID_LIB_SCE_HTTP,
+                      NID_SCE_HTTP_CREATE_CONNECTION,
+                      sceHttpCreateConnection_patched);
+
+  install_import_hook(HOOK_HTTP_CREATE_REQ_URL, "sceHttpCreateRequestWithURL",
+                      NID_LIB_SCE_HTTP,
+                      NID_SCE_HTTP_CREATE_REQUEST_WITH_URL,
+                      sceHttpCreateRequestWithURL_patched);
+}
+
+static void release_http_hooks(void) {
+  release_hook(HOOK_HTTP_CREATE_REQ_URL);
+  release_hook(HOOK_HTTP_CREATE_CONN);
+}
+
+/* -------------------------------------------------------------------------- */
+/* SceSysmodule hooks (strictly filtered to SCE_SYSMODULE_HTTP only)          */
+/* -------------------------------------------------------------------------- */
+
+static int sceSysmoduleLoadModule_patched(SceSysmoduleModuleId id) {
+  int ret = TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_LOAD], id);
+  if (id == SCE_SYSMODULE_HTTP && ret >= 0) {
+    psvcal_log("[Sysmod] SCE_SYSMODULE_HTTP loaded -> installing SceHttp hooks\n");
+    install_http_hooks();
+  }
+  return ret;
+}
+
+static int sceSysmoduleUnloadModule_patched(SceSysmoduleModuleId id) {
+  if (id == SCE_SYSMODULE_HTTP) {
+    psvcal_log("[Sysmod] unloading SCE_SYSMODULE_HTTP -> releasing SceHttp hooks\n");
+    release_http_hooks();
+    int ret = TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_UNLOAD], id);
+    if (sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) == SCE_SYSMODULE_LOADED) {
+      psvcal_log("[Sysmod] SCE_SYSMODULE_HTTP still loaded (refcnt>0) -> reinstalling hooks\n");
+      install_http_hooks();
+    }
+    return ret;
+  }
+
+  return TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_UNLOAD], id);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -255,7 +342,7 @@ int module_start(SceSize argc, const void *args) {
              info.name, (unsigned int)info.module_nid,
              psvcal_get_target_host(), PSVCAL_CFG_PATH);
 
-  /* Install only the 5 verified SceCalendar import hooks once (no SceSysmodule hooks). */
+  /* Hook strong-imported browser launchers. */
   install_import_hook(HOOK_APPUTIL_WEB_BROWSER_CB, "sceAppUtilLaunchWebBrowserCB",
                       NID_LIB_SCE_APPUTIL_WEBBROWSER_CB,
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER_CB,
@@ -266,20 +353,24 @@ int module_start(SceSize argc, const void *args) {
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER,
                       sceAppUtilLaunchWebBrowser_patched);
 
-  install_import_hook(HOOK_APPMGR_LAUNCH_URI, "sceAppMgrLaunchAppByUri",
-                      NID_LIB_SCE_APPMGR_USER,
-                      NID_SCE_APPMGR_LAUNCH_APP_BY_URI,
-                      sceAppMgrLaunchAppByUri_patched);
+  /* Hook SceSysmodule to attach/detach weak-imported SceHttp safely. */
+  install_import_hook(HOOK_SYSMOD_LOAD, "sceSysmoduleLoadModule",
+                      NID_LIB_SCE_SYSMODULE,
+                      NID_SCE_SYSMODULE_LOAD_MODULE,
+                      sceSysmoduleLoadModule_patched);
 
-  install_import_hook(HOOK_HTTP_CREATE_CONN, "sceHttpCreateConnection",
-                      NID_LIB_SCE_HTTP,
-                      NID_SCE_HTTP_CREATE_CONNECTION,
-                      sceHttpCreateConnection_patched);
+  install_import_hook(HOOK_SYSMOD_UNLOAD, "sceSysmoduleUnloadModule",
+                      NID_LIB_SCE_SYSMODULE,
+                      NID_SCE_SYSMODULE_UNLOAD_MODULE,
+                      sceSysmoduleUnloadModule_patched);
 
-  install_import_hook(HOOK_HTTP_CREATE_REQ_URL, "sceHttpCreateRequestWithURL",
-                      NID_LIB_SCE_HTTP,
-                      NID_SCE_HTTP_CREATE_REQUEST_WITH_URL,
-                      sceHttpCreateRequestWithURL_patched);
+  /* Only hook SceHttp immediately if already loaded; never patch unresolved weak stubs. */
+  if (sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) == SCE_SYSMODULE_LOADED) {
+    psvcal_log("[Init] SCE_SYSMODULE_HTTP already loaded -> installing SceHttp hooks\n");
+    install_http_hooks();
+  } else {
+    psvcal_log("[Init] SCE_SYSMODULE_HTTP not loaded yet -> deferring SceHttp hooks\n");
+  }
 
   return SCE_KERNEL_START_SUCCESS;
 }
@@ -289,10 +380,7 @@ int module_stop(SceSize argc, const void *args) {
   (void)args;
 
   for (int i = HOOK_COUNT - 1; i >= 0; i--) {
-    if (g_hooks[i] >= 0) {
-      taiHookRelease(g_hooks[i], g_refs[i]);
-      g_hooks[i] = -1;
-    }
+    release_hook(i);
   }
 
   psvcal_log("=== psvcal.suprx unloaded ===\n");
