@@ -283,25 +283,36 @@ static void release_http_hooks(void) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* SceSysmodule hooks (strictly filtered to SCE_SYSMODULE_HTTP only)          */
+/* SceSysmodule hooks (strictly filtered to SCE_SYSMODULE_HTTP / HTTPS only)  */
 /* -------------------------------------------------------------------------- */
+
+static int is_http_sysmodule(SceSysmoduleModuleId id) {
+  return id == SCE_SYSMODULE_HTTP || id == SCE_SYSMODULE_HTTPS;
+}
+
+static int is_http_sysmodule_loaded(void) {
+  return sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) == SCE_SYSMODULE_LOADED ||
+         sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTPS) == SCE_SYSMODULE_LOADED;
+}
 
 static int sceSysmoduleLoadModule_patched(SceSysmoduleModuleId id) {
   int ret = TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_LOAD], id);
-  if (id == SCE_SYSMODULE_HTTP && ret >= 0) {
-    psvcal_log("[Sysmod] SCE_SYSMODULE_HTTP loaded -> installing SceHttp hooks\n");
+  if (is_http_sysmodule(id) && ret >= 0) {
+    psvcal_log("[Sysmod] loaded 0x%04X -> installing SceHttp hooks\n",
+               (unsigned int)id);
     install_http_hooks();
   }
   return ret;
 }
 
 static int sceSysmoduleUnloadModule_patched(SceSysmoduleModuleId id) {
-  if (id == SCE_SYSMODULE_HTTP) {
-    psvcal_log("[Sysmod] unloading SCE_SYSMODULE_HTTP -> releasing SceHttp hooks\n");
+  if (is_http_sysmodule(id)) {
+    psvcal_log("[Sysmod] unloading 0x%04X -> releasing SceHttp hooks\n",
+               (unsigned int)id);
     release_http_hooks();
     int ret = TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_UNLOAD], id);
-    if (sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) == SCE_SYSMODULE_LOADED) {
-      psvcal_log("[Sysmod] SCE_SYSMODULE_HTTP still loaded (refcnt>0) -> reinstalling hooks\n");
+    if (is_http_sysmodule_loaded()) {
+      psvcal_log("[Sysmod] HTTP/HTTPS still loaded (refcnt>0) -> reinstalling hooks\n");
       install_http_hooks();
     }
     return ret;
@@ -365,11 +376,11 @@ int module_start(SceSize argc, const void *args) {
                       sceSysmoduleUnloadModule_patched);
 
   /* Only hook SceHttp immediately if already loaded; never patch unresolved weak stubs. */
-  if (sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) == SCE_SYSMODULE_LOADED) {
-    psvcal_log("[Init] SCE_SYSMODULE_HTTP already loaded -> installing SceHttp hooks\n");
+  if (is_http_sysmodule_loaded()) {
+    psvcal_log("[Init] HTTP/HTTPS already loaded -> installing SceHttp hooks\n");
     install_http_hooks();
   } else {
-    psvcal_log("[Init] SCE_SYSMODULE_HTTP not loaded yet -> deferring SceHttp hooks\n");
+    psvcal_log("[Init] HTTP/HTTPS not loaded yet -> deferring SceHttp hooks\n");
   }
 
   return SCE_KERNEL_START_SUCCESS;
