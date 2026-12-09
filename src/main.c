@@ -20,22 +20,24 @@ void *memcpy(void *dst, const void *src, size_t size) {
 }
 
 /* Verified FW 3.65 SceCalendar (NPXS10091) / SceCalendarBg (NPXS10092) NIDs */
-#define NID_LIB_SCE_APPUTIL_WEBBROWSER_CB       0xED5B824D
-#define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER_CB   0x3ED8F841
+#define NID_LIB_SCE_APPUTIL_WEBBROWSER_CB          0xED5B824D
+#define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER_CB      0x3ED8F841
 
-#define NID_LIB_SCE_APPUTIL                     0x48E01D74
-#define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER      0xF19D0423
+#define NID_LIB_SCE_APPUTIL                        0x48E01D74
+#define NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER         0xF19D0423
 
-#define NID_LIB_SCE_PAF_MISC                    0x3D643CE8
-#define NID_SCE_PAF_HTTPFILE_OPENARG_PARSE_URL  0xDE80BFD9
+#define NID_LIB_SCE_PAF_MISC                       0x3D643CE8
+#define NID_SCE_PAF_HTTPFILE_OPENARG_PARSE_URL     0xDE80BFD9
 
-#define NID_LIB_SCE_SYSMODULE                   0x03FCF19D
-#define NID_SCE_SYSMODULE_LOAD_MODULE           0x79A0160A
-#define NID_SCE_SYSMODULE_UNLOAD_MODULE         0x31D87805
+#define NID_LIB_SCE_SYSMODULE                      0x03FCF19D
+#define NID_SCE_SYSMODULE_LOAD_MODULE              0x79A0160A
+#define NID_SCE_SYSMODULE_UNLOAD_MODULE            0x31D87805
+#define NID_SCE_SYSMODULE_LOAD_INTERNAL_WITH_ARG   0xC3C26339
+#define NID_SCE_SYSMODULE_UNLOAD_INTERNAL_WITH_ARG 0xA2F40C4C
 
-#define NID_LIB_SCE_HTTP                        0xE8F15CDE
-#define NID_SCE_HTTP_CREATE_CONNECTION          0xAEB3307E
-#define NID_SCE_HTTP_CREATE_REQUEST_WITH_URL    0xBD5DA1D0
+#define NID_LIB_SCE_HTTP                           0xE8F15CDE
+#define NID_SCE_HTTP_CREATE_CONNECTION             0xAEB3307E
+#define NID_SCE_HTTP_CREATE_REQUEST_WITH_URL       0xBD5DA1D0
 
 /* Parameter struct for SceAppUtilWebBrowserCBLimited_3ED8F841 (0x18 bytes). */
 typedef struct SceAppUtilWebBrowserCBLimitedParam {
@@ -50,9 +52,11 @@ typedef struct SceAppUtilWebBrowserCBLimitedParam {
 enum {
   HOOK_APPUTIL_WEB_BROWSER_CB = 0,
   HOOK_APPUTIL_WEB_BROWSER,
-  HOOK_PAF_HTTPFILE_PARSE_URL,
   HOOK_SYSMOD_LOAD,
   HOOK_SYSMOD_UNLOAD,
+  HOOK_SYSMOD_LOAD_INTERNAL_ARG,
+  HOOK_SYSMOD_UNLOAD_INTERNAL_ARG,
+  HOOK_PAF_HTTPFILE_PARSE_URL,
   HOOK_HTTP_CREATE_CONN,
   HOOK_HTTP_CREATE_REQ_URL,
   HOOK_COUNT
@@ -154,7 +158,7 @@ static void release_hook(int slot) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Browser launch hooks (strong imports in SceCalendar)                       */
+/* Browser launch hooks (always-loaded strong imports in SceCalendar)         */
 /* -------------------------------------------------------------------------- */
 
 static int sceAppUtilLaunchWebBrowserCB_patched(
@@ -215,9 +219,10 @@ static int sceAppUtilLaunchWebBrowser_patched(SceAppUtilWebBrowserParam *param) 
 }
 
 /* -------------------------------------------------------------------------- */
-/* ScePafMisc strong-import hook (paf::HttpFile::OpenArg::ParseUrl)           */
-/* Both SceCalendar and SceCalendarBg send Google OAuth/UserInfo/CalDAV       */
-/* requests via ScePaf's paf::HttpFile rather than eboot's own SceHttp stubs. */
+/* ScePafMisc hook (installed ONLY after SCE_SYSMODULE_INTERNAL_PAF loads)    */
+/* Both SceCalendar and SceCalendarBg load ScePaf dynamically at startup via  */
+/* sceSysmoduleLoadModuleInternalWithArg(0x80000008, ...), then route Google  */
+/* OAuth/UserInfo/CalDAV requests through paf::HttpFile::OpenArg::ParseUrl.   */
 /* -------------------------------------------------------------------------- */
 
 static int32_t pafHttpFileOpenArgParseUrl_patched(void *self, const char *url) {
@@ -233,6 +238,17 @@ static int32_t pafHttpFileOpenArgParseUrl_patched(void *self, const char *url) {
   }
 
   return TAI_CONTINUE(int32_t, g_refs[HOOK_PAF_HTTPFILE_PARSE_URL], self, url);
+}
+
+static void install_paf_hooks(void) {
+  install_import_hook(HOOK_PAF_HTTPFILE_PARSE_URL, "pafHttpFileOpenArgParseUrl",
+                      NID_LIB_SCE_PAF_MISC,
+                      NID_SCE_PAF_HTTPFILE_OPENARG_PARSE_URL,
+                      pafHttpFileOpenArgParseUrl_patched);
+}
+
+static void release_paf_hooks(void) {
+  release_hook(HOOK_PAF_HTTPFILE_PARSE_URL);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -308,7 +324,7 @@ static void release_http_hooks(void) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* SceSysmodule hooks (strictly filtered to SCE_SYSMODULE_HTTP / HTTPS only)  */
+/* SceSysmodule hooks (strictly filtered to HTTP/HTTPS and INTERNAL_PAF only) */
 /* -------------------------------------------------------------------------- */
 
 static int is_http_sysmodule(SceSysmoduleModuleId id) {
@@ -318,6 +334,11 @@ static int is_http_sysmodule(SceSysmoduleModuleId id) {
 static int is_http_sysmodule_loaded(void) {
   return sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) == SCE_SYSMODULE_LOADED ||
          sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTPS) == SCE_SYSMODULE_LOADED;
+}
+
+static int is_paf_sysmodule_loaded(void) {
+  return sceSysmoduleIsLoadedInternal(SCE_SYSMODULE_INTERNAL_PAF) ==
+         SCE_SYSMODULE_LOADED;
 }
 
 static int sceSysmoduleLoadModule_patched(SceSysmoduleModuleId id) {
@@ -344,6 +365,39 @@ static int sceSysmoduleUnloadModule_patched(SceSysmoduleModuleId id) {
   }
 
   return TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_UNLOAD], id);
+}
+
+static int sceSysmoduleLoadModuleInternalWithArg_patched(
+    SceSysmoduleInternalModuleId id, SceSize args, void *argp,
+    const SceSysmoduleOpt *option) {
+  int ret = TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_LOAD_INTERNAL_ARG],
+                         id, args, argp, option);
+  if (id == SCE_SYSMODULE_INTERNAL_PAF && ret >= 0) {
+    psvcal_log("[Sysmod] loaded PAF (0x%08X) -> installing ScePafMisc hook\n",
+               (unsigned int)id);
+    install_paf_hooks();
+  }
+  return ret;
+}
+
+static int sceSysmoduleUnloadModuleInternalWithArg_patched(
+    SceSysmoduleInternalModuleId id, SceSize args, void *argp,
+    const SceSysmoduleOpt *option) {
+  if (id == SCE_SYSMODULE_INTERNAL_PAF) {
+    psvcal_log("[Sysmod] unloading PAF (0x%08X) -> releasing ScePafMisc hook\n",
+               (unsigned int)id);
+    release_paf_hooks();
+    int ret = TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_UNLOAD_INTERNAL_ARG],
+                           id, args, argp, option);
+    if (is_paf_sysmodule_loaded()) {
+      psvcal_log("[Sysmod] PAF still loaded (refcnt>0) -> reinstalling hook\n");
+      install_paf_hooks();
+    }
+    return ret;
+  }
+
+  return TAI_CONTINUE(int, g_refs[HOOK_SYSMOD_UNLOAD_INTERNAL_ARG],
+                      id, args, argp, option);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -378,7 +432,7 @@ int module_start(SceSize argc, const void *args) {
              info.name, (unsigned int)info.module_nid,
              psvcal_get_target_host(), PSVCAL_CFG_PATH);
 
-  /* Hook strong-imported browser launchers. */
+  /* Hook always-loaded browser launchers. */
   install_import_hook(HOOK_APPUTIL_WEB_BROWSER_CB, "sceAppUtilLaunchWebBrowserCB",
                       NID_LIB_SCE_APPUTIL_WEBBROWSER_CB,
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER_CB,
@@ -389,13 +443,7 @@ int module_start(SceSize argc, const void *args) {
                       NID_SCE_APPUTIL_LAUNCH_WEB_BROWSER,
                       sceAppUtilLaunchWebBrowser_patched);
 
-  /* Hook strong-imported ScePafMisc paf::HttpFile::OpenArg::ParseUrl. */
-  install_import_hook(HOOK_PAF_HTTPFILE_PARSE_URL, "pafHttpFileOpenArgParseUrl",
-                      NID_LIB_SCE_PAF_MISC,
-                      NID_SCE_PAF_HTTPFILE_OPENARG_PARSE_URL,
-                      pafHttpFileOpenArgParseUrl_patched);
-
-  /* Hook SceSysmodule to attach/detach weak-imported SceHttp safely. */
+  /* Hook SceSysmodule to attach/detach dynamically loaded SceHttp and ScePaf. */
   install_import_hook(HOOK_SYSMOD_LOAD, "sceSysmoduleLoadModule",
                       NID_LIB_SCE_SYSMODULE,
                       NID_SCE_SYSMODULE_LOAD_MODULE,
@@ -406,7 +454,26 @@ int module_start(SceSize argc, const void *args) {
                       NID_SCE_SYSMODULE_UNLOAD_MODULE,
                       sceSysmoduleUnloadModule_patched);
 
-  /* Only hook SceHttp immediately if already loaded; never patch unresolved weak stubs. */
+  install_import_hook(HOOK_SYSMOD_LOAD_INTERNAL_ARG,
+                      "sceSysmoduleLoadInternalArg",
+                      NID_LIB_SCE_SYSMODULE,
+                      NID_SCE_SYSMODULE_LOAD_INTERNAL_WITH_ARG,
+                      sceSysmoduleLoadModuleInternalWithArg_patched);
+
+  install_import_hook(HOOK_SYSMOD_UNLOAD_INTERNAL_ARG,
+                      "sceSysmoduleUnloadInternalArg",
+                      NID_LIB_SCE_SYSMODULE,
+                      NID_SCE_SYSMODULE_UNLOAD_INTERNAL_WITH_ARG,
+                      sceSysmoduleUnloadModuleInternalWithArg_patched);
+
+  /* Never patch unresolved stubs in module_start: defer until loaded. */
+  if (is_paf_sysmodule_loaded()) {
+    psvcal_log("[Init] PAF already loaded -> installing ScePafMisc hook\n");
+    install_paf_hooks();
+  } else {
+    psvcal_log("[Init] PAF not loaded yet -> deferring ScePafMisc hook\n");
+  }
+
   if (is_http_sysmodule_loaded()) {
     psvcal_log("[Init] HTTP/HTTPS already loaded -> installing SceHttp hooks\n");
     install_http_hooks();
