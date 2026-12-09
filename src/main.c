@@ -94,39 +94,6 @@ static int str_equals(const char *a, const char *b) {
   return *a == '\0' && *b == '\0';
 }
 
-/* Split optional ":port" suffix from a rewritten host string. */
-static int split_host_port(char *host, unsigned short *out_port) {
-  if (!host || !out_port) {
-    return 0;
-  }
-  for (size_t i = 0; host[i] != '\0'; i++) {
-    if (host[i] == ':') {
-      unsigned int val = 0;
-      size_t j = i + 1;
-      if (host[j] == '\0') {
-        return 0;
-      }
-      while (host[j] != '\0') {
-        if (host[j] < '0' || host[j] > '9') {
-          return 0;
-        }
-        val = val * 10u + (unsigned int)(host[j] - '0');
-        if (val > 65535u) {
-          return 0;
-        }
-        j++;
-      }
-      if (val == 0) {
-        return 0;
-      }
-      host[i] = '\0';
-      *out_port = (unsigned short)val;
-      return 1;
-    }
-  }
-  return 0;
-}
-
 static void install_import_hook(int slot, const char *name,
                                 uint32_t lib_nid, uint32_t func_nid,
                                 const void *hook_func) {
@@ -266,19 +233,9 @@ static int sceHttpCreateConnection_patched(int tmplId,
                scheme ? scheme : "(null)", serverName, (unsigned int)port);
 
     if (psvcal_rewrite_host(serverName, rewritten, PSVCAL_HOST_BUF_SIZE)) {
-      const char *new_scheme = "https";
-      unsigned short new_port = 443;
-
-      if (split_host_port(rewritten, &new_port)) {
-        if (scheme && scheme[0] != '\0') {
-          new_scheme = scheme;
-        }
-      }
-
-      psvcal_log("[HttpConn] -> %s://%s:%u\n",
-                 new_scheme, rewritten, (unsigned int)new_port);
+      psvcal_log("[HttpConn] -> https://%s:443\n", rewritten);
       return TAI_CONTINUE(int, g_refs[HOOK_HTTP_CREATE_CONN],
-                          tmplId, rewritten, new_scheme, new_port,
+                          tmplId, rewritten, "https", 443,
                           enableKeepalive);
     }
   }
@@ -426,8 +383,8 @@ int module_start(SceSize argc, const void *args) {
     return SCE_KERNEL_START_NO_RESIDENT;
   }
 
-  psvcal_log_init();
   psvcal_config_init();
+  psvcal_log_init();
   psvcal_log("=== psvcal.suprx loaded in %s (nid=0x%08X target=%s cfg=%s) ===\n",
              info.name, (unsigned int)info.module_nid,
              psvcal_get_target_host(), PSVCAL_CFG_PATH);

@@ -11,10 +11,17 @@ static char g_log_pool[2][1024];
 static unsigned int g_log_idx = 0;
 
 void psvcal_log_init(void) {
+  if (!psvcal_is_log_enabled()) {
+    return;
+  }
   sceIoMkdir(PSVCAL_LOG_DIR, 0777);
 }
 
 void psvcal_log(const char *fmt, ...) {
+  if (!psvcal_is_log_enabled()) {
+    return;
+  }
+
   unsigned int slot = __sync_fetch_and_add(&g_log_idx, 1) & 1u;
   char *buf = g_log_pool[slot];
   va_list args;

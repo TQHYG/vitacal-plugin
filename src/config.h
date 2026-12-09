@@ -18,8 +18,8 @@
 #define PSVCAL_LOG_PATH "ur0:data/vitacal.log"
 
 /**
- * Loads target host from ur0:data/vitacal.txt.
- * If the file does not exist, creates it with PSVCAL_DEFAULT_TARGET_HOST.
+ * Loads target host and log switch from ur0:data/vitacal.txt.
+ * If the file does not exist, creates it with default domain and log=0.
  */
 void psvcal_config_init(void);
 
@@ -29,12 +29,18 @@ void psvcal_config_init(void);
 const char *psvcal_get_target_host(void);
 
 /**
- * Parses the first valid hostname from raw config file bytes.
+ * Returns 1 if file logging is enabled in ur0:data/vitacal.txt, 0 otherwise.
+ */
+int psvcal_is_log_enabled(void);
+
+/**
+ * Parses target host and optional log switch from raw config file bytes.
  * Strips optional UTF-8 BOM, blank/comment lines, leading scheme, and path.
  *
  * @return 1 if a valid host was written to out, 0 otherwise.
  */
-int psvcal_parse_host_config(const char *data, size_t len,
-                             char *out, size_t out_size);
+int psvcal_parse_config(const char *data, size_t len,
+                        char *out_host, size_t out_host_size,
+                        int *out_log_enabled);
 
 #endif /* PSVCAL_CONFIG_H */
